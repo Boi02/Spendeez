@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4FB3FF"/>
+      <stop offset="1" stop-color="#0060DF"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed square: iOS applies the rounded mask itself -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- Donut chart: r=270, circumference ≈ 1696 -->
+  <g transform="rotate(-90 512 512)" fill="none" stroke-width="130">
+    <circle cx="512" cy="512" r="270" stroke="#FFFFFF" stroke-opacity="0.28"/>
+    <circle cx="512" cy="512" r="270" stroke="#FFFFFF" stroke-dasharray="950 1696"/>
+    <circle cx="512" cy="512" r="270" stroke="#FFFFFF" stroke-opacity="0.65" stroke-dasharray="390 1696" stroke-dashoffset="-980"/>
+  </g>
+</svg>
