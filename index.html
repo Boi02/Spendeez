@@ -148,6 +148,12 @@
     border-radius: 14px 14px 0 0; padding: 8px 16px max(20px, env(safe-area-inset-bottom)); transition: transform .3s cubic-bezier(.2,.9,.3,1);
   }
   .sheet.open { transform: translate(-50%, 0); }
+  .sheet { max-height: 90vh; overflow-y: auto; }
+  .icon-preview { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; font-size: 32px; margin: 0 auto; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 12px; padding: 14px 16px; }
+  .swatch { width: 30px; height: 30px; border-radius: 50%; border: 0; }
+  .swatch.on { outline: 2.5px solid var(--text-2); outline-offset: 2.5px; }
+  .field input:disabled { opacity: .5; }
   .grabber { width: 36px; height: 5px; border-radius: 3px; background: var(--sep); margin: 0 auto 10px; }
   .sheet-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-bottom: 16px; }
   .sheet-head h3 { font-size: 17px; font-weight: 600; }
@@ -262,7 +268,7 @@
       <div class="bar"><span id="budgetBar" style="width:0"></span></div>
       <div class="bar-legend"><span id="budgetPct">—</span><span id="budgetTotal">—</span></div>
     </div>
-    <div class="group-head"><span>By category</span><span>Tap to edit</span></div>
+    <div class="group-head"><span>By category</span><span>Tap for breakdown</span></div>
     <div class="card list" id="budgetList"></div>
   </section>
 
@@ -349,34 +355,64 @@
   <button class="delete-btn hide" id="txDelete">Delete Transaction</button>
 </div>
 
-<!-- Budget sheet -->
-<div class="sheet" id="budgetSheet">
+<!-- Category breakdown sheet -->
+<div class="sheet" id="detailSheet">
+  <div class="grabber"></div>
+  <div class="sheet-head">
+    <button class="link" data-close>Done</button>
+    <h3 id="detailTitle">Category</h3>
+    <button class="link" id="detailEdit">Edit</button>
+  </div>
+  <div class="card balance" style="margin-bottom:0">
+    <div class="label">Spent this month</div>
+    <div class="big" id="detailSpent">—</div>
+    <div class="delta" id="detailLeft">—</div>
+    <div class="bar"><span id="detailBar" style="width:0"></span></div>
+  </div>
+  <div class="group-head"><span>Breakdown</span><span id="detailCount"></span></div>
+  <div class="card list" id="detailList"></div>
+  <button class="delete-btn" id="detailAdd" style="color:var(--blue)">+ Add Expense</button>
+</div>
+
+<!-- Add / edit category sheet -->
+<div class="sheet" id="catSheet">
   <div class="grabber"></div>
   <div class="sheet-head">
     <button class="link" data-close>Cancel</button>
-    <h3 id="budgetSheetTitle">Budget</h3>
-    <button class="link bold" id="budgetSave">Save</button>
+    <h3 id="catSheetTitle">New Category</h3>
+    <button class="link bold" id="catSave">Add</button>
   </div>
-  <div class="label" style="text-align:center">Monthly limit</div>
-  <input class="amount-input" id="bAmount" type="number" inputmode="decimal" step="1" min="0" placeholder="0" />
-  <p class="footnote" style="text-align:center">Set to 0 to remove the budget.</p>
+  <div class="icon-preview" id="catPreview">📦</div>
+  <div class="card form">
+    <div class="field"><label for="cName">Name</label><input id="cName" maxlength="24" placeholder="e.g. Pets" /></div>
+    <div class="field"><label for="cEmoji">Icon</label><input id="cEmoji" maxlength="4" placeholder="Any emoji" /></div>
+    <div class="field"><label for="cBudget">Monthly budget</label><input id="cBudget" type="number" inputmode="decimal" min="0" placeholder="None" /></div>
+  </div>
+  <div class="group-head">Color</div>
+  <div class="card swatches" id="cColors"></div>
+  <div class="card form" id="moveField" style="margin-top:16px;display:none">
+    <div class="field"><label for="cMove">If deleted, move transactions to</label><select id="cMove"></select></div>
+  </div>
+  <button class="delete-btn hide" id="catDelete">Delete Category</button>
 </div>
 
 <div class="toast" id="toast"></div>
 
 <script>
-  const CATEGORIES = {
-    Food:          { color: "#FF9500", emoji: "🍜" },
-    Transport:     { color: "#007AFF", emoji: "🚗" },
-    Shopping:      { color: "#FF2D55", emoji: "🛍️" },
-    Bills:         { color: "#AF52DE", emoji: "💡" },
-    Entertainment: { color: "#5AC8FA", emoji: "🎬" },
-    Health:        { color: "#34C759", emoji: "💊" },
-    Telco:         { color: "#5856D6", emoji: "📱" },
-    Subscription:  { color: "#FFCC00", emoji: "🔁" },
-    Other:         { color: "#8E8E93", emoji: "📦" },
-  };
+  const DEFAULT_CATEGORIES = [
+    { name: "Food",          color: "#FF9500", emoji: "🍜" },
+    { name: "Transport",     color: "#007AFF", emoji: "🚗" },
+    { name: "Shopping",      color: "#FF2D55", emoji: "🛍️" },
+    { name: "Bills",         color: "#AF52DE", emoji: "💡" },
+    { name: "Entertainment", color: "#5AC8FA", emoji: "🎬" },
+    { name: "Health",        color: "#34C759", emoji: "💊" },
+    { name: "Telco",         color: "#5856D6", emoji: "📱" },
+    { name: "Subscription",  color: "#FFCC00", emoji: "🔁" },
+  ];
+  const PALETTE = ["#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#00C7BE", "#5AC8FA", "#007AFF", "#5856D6", "#AF52DE", "#FF2D55", "#A2845E", "#8E8E93"];
+  let CATEGORIES = {}; // name -> {name, color, emoji}; rebuilt by syncCats()
   const INCOME_META = { color: "#34C759", emoji: "💰" };
+  const FALLBACK_META = { color: "#8E8E93", emoji: "📦" }; // for a transaction whose category no longer exists
   const STORE_KEY = "spending-app-v1";
 
   const $ = id => document.getElementById(id);
@@ -388,7 +424,8 @@
     return [
       ["Salary", "Income", 5200, "income", 1], ["Freelance design", "Income", 850, "income", 9],
       ["Groceries", "Food", 186.4, "expense", 0], ["Grab ride", "Transport", 24.5, "expense", 0],
-      ["Netflix", "Subscription", 54.9, "expense", 2], ["Electricity", "Bills", 212, "expense", 3],
+      ["Netflix", "Subscription", 54.9, "expense", 2], ["Spotify", "Subscription", 17.9, "expense", 4],
+      ["Google Photos", "Subscription", 8.49, "expense", 7], ["Claude", "Subscription", 95, "expense", 10], ["Electricity", "Bills", 212, "expense", 3],
       ["Uniqlo", "Shopping", 319, "expense", 5], ["Lunch with team", "Food", 68, "expense", 6],
       ["Petrol", "Transport", 120, "expense", 8], ["Internet", "Telco", 149, "expense", 12],
       ["Pharmacy", "Health", 45.8, "expense", 15], ["Coffee", "Food", 14.5, "expense", 18],
@@ -399,19 +436,25 @@
   // ---------- State + persistence ----------
   let state = {
     tx: sampleData(),
-    budgets: { Food: 600, Transport: 300, Shopping: 400, Bills: 1800, Entertainment: 250, Telco: 150, Subscription: 100 },
+    budgets: { Food: 600, Transport: 300, Shopping: 400, Bills: 1800, Entertainment: 250, Telco: 150, Subscription: 200 },
+    categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
     settings: { name: "", currency: "RM", theme: "system" },
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY));
     if (saved && saved.tx) state = { ...state, ...saved, settings: { ...state.settings, ...saved.settings } };
   } catch (e) {}
+  // Older saves included a built-in "Other" category: drop it if nothing uses it
+  if (!state.tx.some(t => t.type === "expense" && t.cat === "Other")) {
+    state.categories = state.categories.filter(c => c.name !== "Other");
+    delete state.budgets.Other;
+  }
   const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} };
 
   const cur = () => state.settings.currency;
   const fmt = n => cur() + " " + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmtShort = n => cur() + " " + (n >= 100000 ? (n / 1000).toFixed(0) + "k" : Math.round(n).toLocaleString());
-  const metaOf = t => t.type === "income" ? INCOME_META : (CATEGORIES[t.cat] || CATEGORIES.Other);
+  const metaOf = t => t.type === "income" ? INCOME_META : (CATEGORIES[t.cat] || FALLBACK_META);
   const sum = (arr, type) => arr.filter(t => t.type === type).reduce((s, t) => s + t.amt, 0);
 
   function toast(msg) {
@@ -458,13 +501,13 @@
     let offset = 0, svg = `<circle cx="60" cy="60" r="50" stroke="var(--fill)"/>`;
     cats.forEach(([c, v]) => {
       const len = v / spent * C, gap = cats.length > 1 ? 1.5 : 0;
-      svg += `<circle cx="60" cy="60" r="50" stroke="${(CATEGORIES[c] || CATEGORIES.Other).color}" stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-offset}"/>`;
+      svg += `<circle cx="60" cy="60" r="50" stroke="${(CATEGORIES[c] || FALLBACK_META).color}" stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-offset}"/>`;
       offset += len;
     });
     $("donut").innerHTML = svg;
     $("donutTotal").textContent = fmtShort(spent);
     $("legend").innerHTML = cats.length
-      ? cats.map(([c, v]) => `<li><span class="dot" style="background:${(CATEGORIES[c] || CATEGORIES.Other).color}"></span><span class="name">${esc(c)}</span><span class="pct">${fmtShort(v)}</span></li>`).join("")
+      ? cats.map(([c, v]) => `<li><span class="dot" style="background:${(CATEGORIES[c] || FALLBACK_META).color}"></span><span class="name">${esc(c)}</span><span class="pct">${fmtShort(v)}</span></li>`).join("")
       : `<li class="pct">No spending yet</li>`;
 
     const recent = [...items].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
@@ -512,22 +555,94 @@
     $("budgetPct").textContent = Math.round(pct) + "% used";
     $("budgetTotal").textContent = "of " + fmt(totalBudget);
 
-    $("budgetList").innerHTML = Object.keys(CATEGORIES).map(c => {
-      const m = CATEGORIES[c], spent = spentBy[c] || 0, b = state.budgets[c] || 0;
+    $("budgetList").innerHTML = state.categories.map(m => {
+      const c = m.name, spent = spentBy[c] || 0, b = state.budgets[c] || 0;
       const p = b ? spent / b * 100 : 0;
       const color = !b ? m.color : p > 100 ? "var(--red)" : p > 85 ? "#FF9500" : m.color;
-      return `<button class="row" data-budget="${c}">
+      return `<button class="row" data-cat="${esc(c)}">
         <div class="emoji" style="background:${m.color}22">${m.emoji}</div>
         <div class="meta">
           <div style="display:flex;justify-content:space-between;gap:8px">
-            <span class="title">${c}</span>
+            <span class="title">${esc(c)}</span>
             <span class="sub" style="margin:0">${b ? `${fmtShort(spent)} / ${fmtShort(b)}` : (spent ? fmtShort(spent) + " · " : "") + "Set budget"}</span>
           </div>
           <div class="bar"><span style="width:${b ? Math.min(100, p) : 0}%;background:${color}"></span></div>
         </div>
         <span class="chev">›</span>
       </button>`;
-    }).join("");
+    }).join("") + `<button class="row" data-addcat>
+        <div class="emoji" style="background:var(--fill);color:var(--blue);font-size:24px;font-weight:300">+</div>
+        <div class="meta"><div class="title" style="color:var(--blue)">Add Category</div></div>
+      </button>`;
+  }
+
+  // ---------- Categories ----------
+  function syncCats() {
+    CATEGORIES = Object.fromEntries(state.categories.map(c => [c.name, c]));
+    const prev = $("fCat").value;
+    $("fCat").innerHTML = state.categories.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("");
+    if (CATEGORIES[prev]) $("fCat").value = prev;
+  }
+
+  // Breakdown sheet: what makes up a category this month, grouped by transaction title
+  let detailCat = null;
+  function renderDetail() {
+    const c = detailCat, m = CATEGORIES[c]; if (!m) return;
+    $("detailTitle").textContent = `${m.emoji} ${c}`;
+    const items = state.tx.filter(t => t.type === "expense" && t.cat === c && t.date.startsWith(thisMonth()));
+    const spent = items.reduce((s, t) => s + t.amt, 0), b = state.budgets[c] || 0;
+    $("detailSpent").textContent = fmt(spent);
+    $("detailLeft").textContent = b ? (spent <= b ? `${fmt(b - spent)} left of ${fmt(b)}` : `${fmt(spent - b)} over the ${fmt(b)} budget`) : "No budget set";
+    $("detailLeft").style.color = !b ? "var(--text-2)" : spent > b ? "var(--red)" : "var(--green)";
+    $("detailBar").style.width = (b ? Math.min(100, spent / b * 100) : 0) + "%";
+    $("detailBar").style.background = b && spent > b ? "var(--red)" : m.color;
+
+    const groups = {};
+    items.forEach(t => {
+      const k = t.title.trim().toLowerCase();
+      const g = groups[k] = groups[k] || { title: t.title.trim(), total: 0, count: 0 };
+      g.total += t.amt; g.count++;
+    });
+    const list = Object.values(groups).sort((a, b) => b.total - a.total);
+    $("detailCount").textContent = list.length ? `${list.length} item${list.length > 1 ? "s" : ""}` : "";
+    $("detailList").innerHTML = list.map(g => `<div class="row">
+        <div class="emoji" style="background:${m.color}22;color:${m.color};font-weight:700;font-size:16px">${esc(g.title[0].toUpperCase())}</div>
+        <div class="meta">
+          <div style="display:flex;justify-content:space-between;gap:8px"><span class="title">${esc(g.title)}</span><span class="amt">${fmt(g.total)}</span></div>
+          <div class="sub">${g.count} payment${g.count > 1 ? "s" : ""} · ${Math.round(g.total / spent * 100)}% of ${esc(c)}</div>
+          <div class="bar"><span style="width:${g.total / list[0].total * 100}%;background:${m.color}"></span></div>
+        </div>
+      </div>`).join("") || `<div class="empty">No ${esc(c)} spending this month yet.</div>`;
+    $("detailAdd").textContent = `+ Add ${c} Expense`;
+  }
+  function openDetail(c) { detailCat = c; renderDetail(); openSheet("detailSheet"); }
+
+  // Add / rename / delete category sheet
+  let editingCat = null, catColor = PALETTE[0];
+  function setCatColor(c) {
+    catColor = c;
+    [...$("cColors").children].forEach(s => s.classList.toggle("on", s.dataset.color === c));
+    $("catPreview").style.background = c + "22";
+  }
+  function openCat(name) {
+    const m = name ? CATEGORIES[name] : null;
+    editingCat = m ? name : null;
+    $("catSheetTitle").textContent = m ? "Edit Category" : "New Category";
+    $("catSave").textContent = m ? "Save" : "Add";
+    $("cName").value = m ? name : "";
+    $("cEmoji").value = m ? m.emoji : "";
+    $("catPreview").textContent = m ? m.emoji : "📦";
+    $("cBudget").value = m && state.budgets[name] ? state.budgets[name] : "";
+    const used = state.categories.map(c => c.color);
+    setCatColor(m ? m.color : (PALETTE.find(c => !used.includes(c)) || PALETTE[0]));
+    $("catDelete").classList.toggle("hide", !m);
+    // When deleting a category that has transactions, the user picks where they go
+    const n = m ? state.tx.filter(t => t.type === "expense" && t.cat === name).length : 0;
+    const others = state.categories.filter(c => c.name !== name);
+    $("cMove").innerHTML = others.map(c => `<option value="${esc(c.name)}">${esc(c.emoji)} ${esc(c.name)}</option>`).join("");
+    $("moveField").style.display = n && others.length ? "" : "none";
+    openSheet("catSheet");
+    if (!m) setTimeout(() => $("cName").focus(), 300);
   }
 
   // ---------- Settings ----------
@@ -566,8 +681,9 @@
     if (nav) { go(nav.dataset.go); return; }
     const edit = e.target.closest("[data-edit]");
     if (edit) { openTx(edit.dataset.edit); return; }
-    const bud = e.target.closest("[data-budget]");
-    if (bud) { openBudget(bud.dataset.budget); return; }
+    const cat = e.target.closest("[data-cat]");
+    if (cat) { openDetail(cat.dataset.cat); return; }
+    if (e.target.closest("[data-addcat]")) { openCat(null); return; }
     if (e.target.closest("[data-close]") || e.target === $("scrim")) closeSheets();
   });
 
@@ -591,7 +707,6 @@
 
   // Transaction sheet
   let editingId = null, newType = "expense";
-  $("fCat").innerHTML = Object.keys(CATEGORIES).map(c => `<option>${c}</option>`).join("");
   function setType(type) {
     newType = type;
     [...$("typeSeg").children].forEach(x => x.classList.toggle("on", x.dataset.type === type));
@@ -599,7 +714,7 @@
   }
   $("typeSeg").addEventListener("click", e => { const b = e.target.closest("button[data-type]"); if (b) setType(b.dataset.type); });
 
-  function openTx(id) {
+  function openTx(id, presetCat) {
     const t = id ? state.tx.find(x => x.id === id) : null;
     editingId = t ? t.id : null;
     $("txSheetTitle").textContent = t ? "Edit Transaction" : "New Transaction";
@@ -608,12 +723,12 @@
     setType(t ? t.type : "expense");
     $("fAmount").value = t ? t.amt : "";
     $("fTitle").value = t ? t.title : "";
-    $("fCat").value = t && t.type === "expense" ? t.cat : "Food";
+    $("fCat").value = t && t.type === "expense" ? t.cat : (presetCat || state.categories[0].name);
     $("fDate").value = t ? t.date : isoDay(0);
     openSheet("txSheet");
     if (!t) setTimeout(() => $("fAmount").focus(), 300);
   }
-  $("fab").onclick = () => openTx(null);
+  $("fab").onclick = () => openTx(null, null);
 
   $("txSave").onclick = () => {
     const amt = Math.round(parseFloat($("fAmount").value) * 100) / 100;
@@ -635,21 +750,48 @@
   };
   $("fAmount").addEventListener("keydown", e => { if (e.key === "Enter") $("txSave").click(); });
 
-  // Budget sheet
-  let budgetCat = null;
-  function openBudget(cat) {
-    budgetCat = cat;
-    $("budgetSheetTitle").textContent = `${CATEGORIES[cat].emoji} ${cat}`;
-    $("bAmount").value = state.budgets[cat] || "";
-    openSheet("budgetSheet");
-    setTimeout(() => $("bAmount").focus(), 300);
-  }
-  $("budgetSave").onclick = () => {
-    const v = Math.max(0, parseFloat($("bAmount").value) || 0);
-    if (v) state.budgets[budgetCat] = v; else delete state.budgets[budgetCat];
-    save(); closeSheets(); renderBudgets(); toast(v ? "Budget saved" : "Budget removed");
+  // Breakdown sheet actions
+  const swapSheet = fn => { closeSheets(); setTimeout(fn, 250); };
+  $("detailEdit").onclick = () => swapSheet(() => openCat(detailCat));
+  $("detailAdd").onclick = () => swapSheet(() => openTx(null, detailCat));
+
+  // Category sheet actions
+  $("cColors").innerHTML = PALETTE.map(c => `<button class="swatch" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join("");
+  $("cColors").addEventListener("click", e => { const s = e.target.closest("[data-color]"); if (s) setCatColor(s.dataset.color); });
+  $("cEmoji").addEventListener("input", () => { $("catPreview").textContent = $("cEmoji").value.trim() || "📦"; });
+  $("catSave").onclick = () => {
+    const name = $("cName").value.trim().replace(/\s+/g, " ");
+    if (!name) { $("cName").focus(); toast("Enter a name"); return; }
+    const taken = state.categories.some(c => c.name.toLowerCase() === name.toLowerCase() && c.name !== editingCat);
+    if (taken || name.toLowerCase() === "income") { toast("That name is already used"); return; }
+    const emoji = $("cEmoji").value.trim() || "📦";
+    const budget = Math.max(0, parseFloat($("cBudget").value) || 0);
+    const wasEdit = editingCat;
+    if (wasEdit) {
+      const catObj = state.categories.find(c => c.name === wasEdit);
+      if (name !== wasEdit) {
+        state.tx.forEach(t => { if (t.type === "expense" && t.cat === wasEdit) t.cat = name; });
+        delete state.budgets[wasEdit];
+      }
+      Object.assign(catObj, { name, emoji, color: catColor });
+    } else {
+      state.categories.push({ name, emoji, color: catColor });
+    }
+    if (budget) state.budgets[name] = budget; else delete state.budgets[name];
+    save(); syncCats(); renderAll();
+    toast(wasEdit ? "Category saved" : "Category added");
+    if (wasEdit) swapSheet(() => openDetail(name)); else closeSheets();
   };
-  $("bAmount").addEventListener("keydown", e => { if (e.key === "Enter") $("budgetSave").click(); });
+  $("catDelete").onclick = () => {
+    const n = state.tx.filter(t => t.type === "expense" && t.cat === editingCat).length;
+    if (state.categories.length <= 1) { toast("Keep at least one category"); return; }
+    const target = $("cMove").value;
+    if (!confirm(`Delete "${editingCat}"?` + (n ? ` Its ${n} transaction${n > 1 ? "s" : ""} will move to ${target}.` : ""))) return;
+    state.tx.forEach(t => { if (t.type === "expense" && t.cat === editingCat) t.cat = target; });
+    delete state.budgets[editingCat];
+    state.categories = state.categories.filter(c => c.name !== editingCat);
+    save(); syncCats(); closeSheets(); renderAll(); toast("Category deleted");
+  };
 
   // ---------- Settings actions ----------
   $("sName").addEventListener("input", () => { state.settings.name = $("sName").value; save(); renderHeader(); });
@@ -681,6 +823,7 @@
   // ---------- Init ----------
   $("today").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   applyTheme();
+  syncCats();
   renderAll();
 </script>
 </body>
